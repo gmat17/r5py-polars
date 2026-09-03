@@ -9,9 +9,11 @@ import multiprocessing
 import pathlib
 import warnings
 
-import geopandas
+# import geopandas
+import polars_st
+import polars
 import numpy
-import pandas
+#  import pandas
 import shapely
 
 from ..util import Config, check_od_data_set
@@ -30,7 +32,7 @@ MAX_INT32 = (2**31) - 1
 NUM_THREADS = math.ceil(multiprocessing.cpu_count() * 0.5)
 
 
-class BaseTravelTimeMatrix(geopandas.GeoDataFrame):
+class BaseTravelTimeMatrix(polars_st.GeoDataFrame):
     """Base class for travel time computers between many origins and destinations."""
 
     MAX_INT32 = MAX_INT32
@@ -50,9 +52,9 @@ class BaseTravelTimeMatrix(geopandas.GeoDataFrame):
         "verbose",
     ]
 
-    _constructor = geopandas.GeoDataFrame
+    _constructor = polars_st.GeoDataFrame
 
-    _constructor_sliced = pandas.Series
+    _constructor_sliced = polars.Series
 
     @classmethod
     def _geodataframe_constructor_with_fallback(
@@ -81,10 +83,13 @@ class BaseTravelTimeMatrix(geopandas.GeoDataFrame):
             df = cls(*args, **kwargs)
 
         else:
-            df = geopandas.GeoDataFrame(*args, **kwargs)
-            geometry_cols_mask = df.dtypes == "geometry"
-            if len(geometry_cols_mask) == 0 or geometry_cols_mask.sum() == 0:
-                df = pandas.DataFrame(df)
+            df = polars_st.GeoDataFrame(*args, **kwargs)
+            # geometry_cols_mask = df.dtypes == "geometry"
+            # if len(geometry_cols_mask) == 0 or geometry_cols_mask.sum() == 0:
+            #     df = pandas.DataFrame(df)
+            geometry_cols_mask = df.schema.contains_dtype(polars.Binary, recursive=False)
+            if len(df) == 0 or geometry_cols_mask == False:
+                df = polars.DataFrame(df)
 
         return df
 
@@ -129,7 +134,7 @@ class BaseTravelTimeMatrix(geopandas.GeoDataFrame):
             ``max_public_transport_rides``, ``max_bicycle_traffic_stress``
         """
 
-        super_parameters = inspect.signature(geopandas.GeoDataFrame).parameters
+        super_parameters = inspect.signature(polars_st.GeoDataFrame).parameters
         super_kwargs = {
             key: value for key, value in kwargs.items() if key in super_parameters
         }
@@ -172,8 +177,13 @@ class BaseTravelTimeMatrix(geopandas.GeoDataFrame):
     def destinations(self, destinations):
         if destinations is not None:
             check_od_data_set(destinations)
-            self._destinations_crs = destinations.crs
-            self._destinations = destinations.to_crs("EPSG:4326").copy()
+
+            if destinations.select(polars_st.srid()).n_unique()==1:
+                self._destinations_crs = destinations.select(polars_st.srid())[0].item()
+                self._destinations = destinations.with_columns(polars.col('geometry').st.set_srid(4326))
+
+            # self._destinations_crs = destinations.crs
+            # self._destinations = destinations.to_crs("EPSG:4326").copy()
 
     def _fill_nulls(self, data_set):
         """
@@ -192,7 +202,8 @@ class BaseTravelTimeMatrix(geopandas.GeoDataFrame):
         pandas.DataFrame
             Data frame in which all MAX_INT32 have been replaced by `numpy.nan`.
         """
-        return data_set.map(lambda x: numpy.nan if x == MAX_INT32 else x)
+        # return data_set.map(lambda x: numpy.nan if x == MAX_INT32 else x)
+        return data_set.with_columns(polars.col('id').map_elements(lambda x: numpy.nan if x == MAX_INT32 else x))
 
     def _prepare_origins_destinations(self):
         """Make sure we received enough information."""
@@ -205,7 +216,8 @@ class BaseTravelTimeMatrix(geopandas.GeoDataFrame):
             self.destinations
             assert self.destinations is not None
         except (AssertionError, AttributeError):
-            self.destinations = self.origins.copy()
+            # self.destinations = self.origins.copy()
+            self.destinations = self.origins.clone()
             if self.verbose:
                 warnings.warn(
                     "No routing destinations defined, "
@@ -247,5 +259,8 @@ class BaseTravelTimeMatrix(geopandas.GeoDataFrame):
     def origins(self, origins):
         if origins is not None:
             check_od_data_set(origins)
-            self._origins_crs = origins.crs
-            self._origins = origins.to_crs("EPSG:4326").copy()
+            # self._origins_crs = origins.crs
+            # self._origins = origins.to_crs("EPSG:4326").copy()
+            self._origins_crs = origins.select(polars_st.srid())[0].item()
+            self._origins = origins.with_columns(polars.col('geometry').st.set_srid(4326))
+

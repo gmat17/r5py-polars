@@ -7,8 +7,10 @@ import datetime
 import warnings
 
 import geohexgrid
-import geopandas
-import pandas
+# import geopandas
+# import pandas
+import polars_st
+import polars
 import pyproj
 import shapely
 import simplification.cutil
@@ -40,18 +42,27 @@ class Isochrones(BaseTravelTimeMatrix):
         "point_grid_sample_ratio",
     ]
 
-    def __init__(
-        self,
-        transport_network,
-        origins,
-        isochrones=pandas.timedelta_range(  # noqa: B008
-            start=datetime.timedelta(minutes=0),  # noqa: B008
-            end=datetime.timedelta(hours=1),  # noqa: B008
-            freq=datetime.timedelta(minutes=15),  # noqa: B008
-        ),
-        point_grid_resolution=100,
-        point_grid_sample_ratio=1.0,
-        **kwargs,
+    # def __init__(
+    #     self,
+    #     transport_network,
+    #     origins,
+    #     isochrones=pandas.timedelta_range(  # noqa: B008
+    #         start=datetime.timedelta(minutes=0),  # noqa: B008
+    #         end=datetime.timedelta(hours=1),  # noqa: B008
+    #         freq=datetime.timedelta(minutes=15),  # noqa: B008
+    #     ),
+    #     point_grid_resolution=100,
+    #     point_grid_sample_ratio=1.0,
+    #     **kwargs,
+    # ):
+    def __init__(  
+        self,  
+        transport_network,  
+        origins,  
+        isochrones=polars.int_range(0, 61, 15, eager=True).cast(polars.Duration("m")), # noqa: B008
+        point_grid_resolution=100,  
+        point_grid_sample_ratio=1.0,  
+        **kwargs,  
     ):
         """
         Compute polygons of equal travel time from one or more destinations.
@@ -98,7 +109,18 @@ class Isochrones(BaseTravelTimeMatrix):
         super().__init__(transport_network, **kwargs)
 
         if isinstance(origins, shapely.Geometry):
-            origins = geopandas.GeoDataFrame(
+            # origins = geopandas.GeoDataFrame(
+            #     {
+            #         "id": [
+            #             "origin",
+            #         ],
+            #         "geometry": [
+            #             origins,
+            #         ],
+            #     },
+            #     crs=R5_CRS,
+            # )
+            origins = polars_st.GeoDataFrame(
                 {
                     "id": [
                         "origin",
@@ -106,9 +128,8 @@ class Isochrones(BaseTravelTimeMatrix):
                     "geometry": [
                         origins,
                     ],
-                },
-                crs=R5_CRS,
-            )
+                }
+            ).with_columns(polars.col('geometry').st.set_srid(4326))
         self.origins = origins
         self.isochrones = isochrones
 

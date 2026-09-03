@@ -6,9 +6,11 @@
 import copy
 import warnings
 
-import geopandas
+# import geopandas
 import joblib
-import pandas
+# import pandas
+import polars_st
+import polars
 
 from .base_travel_time_matrix import BaseTravelTimeMatrix
 from .trip import Trip
@@ -132,8 +134,10 @@ class DetailedItineraries(BaseTravelTimeMatrix):
                 category=FutureWarning,
             )
             for column in data.columns:
-                self[column] = data[column]
-            self.set_geometry("geometry")
+                self = self.with_columns([data[c] for c in data.columns])
+            
+            # self.set_geometry("geometry") ????? <-- maybe it is necessary for st as well???
+            self = polars_st.GeoDataFrame(self)
 
         del self.transport_network
 
@@ -171,14 +175,20 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         ) as parallel:
             matrices = parallel(
                 joblib.delayed(self._travel_details_per_od_pair)(from_id, to_id)
-                for _, (from_id, to_id) in self.od_pairs.iterrows()
+                for _, (from_id, to_id) in self.od_pairs.iter_rows()
             )
-            od_matrix = pandas.concat(
-                [matrix.astype(matrices[0].dtypes) for matrix in matrices],
-                ignore_index=True,
-            )
+            # od_matrix = pandas.concat(
+            #     [matrix.astype(matrices[0].dtypes) for matrix in matrices],
+            #     ignore_index=True,
+            # )
+            od_matrix = polars.concat(  
+            [matrix.cast(matrices[0].schema) for matrix in matrices]  
+        )
 
-        od_matrix = geopandas.GeoDataFrame(od_matrix, crs=self._origins_crs)
+        # od_matrix = geopandas.GeoDataFrame(od_matrix, crs=self._origins_crs)
+        od_matrix = polars_st.GeoDataFrame(od_matrix).with_columns(  
+            polars_st.geom().st.set_srid(self._origins_crs)  
+        )
         return od_matrix
 
     def _prepare_origins_destinations(self):
@@ -187,30 +197,49 @@ class DetailedItineraries(BaseTravelTimeMatrix):
 
         if self.all_to_all:
             # manually create a list of all all-to-all permutations
-            self.od_pairs = self.origins[["id"]].join(
-                self.destinations[["id"]],
-                how="cross",
-                lsuffix="_origin",
-                rsuffix="_destination",
+            # self.od_pairs = self.origins[["id"]].join(
+            #     self.destinations[["id"]],
+            #     how="cross",
+            #     lsuffix="_origin",
+            #     rsuffix="_destination",
+            # )
+            self.od_pairs = self.origins.select('id').join(
+                self.destinations.select('id'),
+                how='cross',
+                suffix='_destination' # polars allows to give suffix only on right side
             )
         else:
             # origins and destinations are same length, run one-to-one routing
-            self.od_pairs = pandas.DataFrame(
+            # self.od_pairs = pandas.DataFrame(
+            #     {
+            #         "id_origin": self.origins.id.values,
+            #         "id_destination": self.destinations.id.values,
+            #     }
+            # )
+
+            self.od_pairs = polars.DataFrame(
                 {
-                    "id_origin": self.origins.id.values,
-                    "id_destination": self.destinations.id.values,
+                    "id_origin": self.origins.select('id'),
+                    "id_destination": self.destinations.select('id'),
                 }
             )
 
     def _travel_details_per_od_pair(self, from_id, to_id):
-        origin = self.origins[self.origins.id == from_id]
-        destination = self.destinations[self.destinations.id == to_id]
+        # origin = self.origins[self.origins.id == from_id]
+        # destination = self.destinations[self.destinations.id == to_id]
+        origin = self.origins.filter(polars.col('id')==from_id)
+        destination = self.destinations.select(polars.col('id') == to_id)
 
         request = copy.copy(self.request)
-        request._regional_task.fromLat = origin.geometry.item().y
-        request._regional_task.fromLon = origin.geometry.item().x
-        request._regional_task.toLat = destination.geometry.item().y
-        request._regional_task.toLon = destination.geometry.item().x
+        # request._regional_task.fromLat = origin.geometry.item().y
+        # request._regional_task.fromLon = origin.geometry.item().x
+        # request._regional_task.toLat = destination.geometry.item().y
+        # request._regional_task.toLon = destination.geometry.item().x
+
+        request._regional_task.fromLat = origin.select(polars_st.geom().st.y())
+        request._regional_task.fromLon = origin.select(polars_st.geom().st.x())
+        request._regional_task.toLat = destination.select(polars_st.geom().st.y())
+        request._regional_task.toLon = destination.select(polars_st.geom().st.x())
 
         trip_planner = TripPlanner(self.transport_network, request)
         trips = trip_planner.trips
@@ -223,4 +252,6 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         ]
         # fmt: on
 
-        return pandas.DataFrame(trips, columns=self.COLUMNS)
+        # return pandas.DataFrame(trips, columns=self.COLUMNS)
+        return polars.DataFrame(trips, schema=self.COLUMNS, orient='row')
+

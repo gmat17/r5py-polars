@@ -3,6 +3,7 @@
 """Utility functions for validating input data."""
 
 from .exceptions import NoIDColumnError, NonUniqueIDError, NoCrsError
+import polars_st
 
 __all__ = ["check_od_data_set"]
 
@@ -17,12 +18,13 @@ def check_od_data_set(od_data_set):
 
     Arguments
     ---------
-        od_data_set : geopandas.GeoDataFrame
+        od_data_set : polars_st.GeoDataFrame
             The origin/destination data set to check.
     """
     if "id" not in od_data_set.columns:
         raise NoIDColumnError("Data set must contain an 'id' column.")
-    if not od_data_set.id.is_unique:
+    if not od_data_set["id"].n_unique() == od_data_set.height:
         raise NonUniqueIDError("Id values must be unique.")
-    if od_data_set.crs is None:
+    # if od_data_set.crs is False:
+    if (od_data_set.select(polars_st.srid()) != 0).to_series().all():
         raise NoCrsError("Data set has to have a coordinate reference system defined.")
