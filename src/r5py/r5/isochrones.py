@@ -6,7 +6,8 @@
 import datetime
 import warnings
 
-import geohexgrid
+# import geohexgrid
+import geohexgrid_pl
 # import geopandas
 # import pandas
 import polars_st
@@ -140,7 +141,7 @@ class Isochrones(BaseTravelTimeMatrix):
             transport_network,
             origins=self.origins,
             destinations=self.destinations,
-            max_time=self.isochrones.max(),
+            max_time=self.isochrones.max().item(),
             **kwargs,
         )
 
@@ -157,12 +158,13 @@ class Isochrones(BaseTravelTimeMatrix):
             )
             for column in data.columns:
                 self[column] = data[column]
-            self.set_geometry("geometry")
+            # self.set_geometry("geometry")
 
         del self.transport_network
 
     def _compute_isochrones_from_travel_times(self, travel_times):
-        travel_times = travel_times.dropna().groupby("to_id").min().reset_index()
+        # travel_times = travel_times.dropna().groupby("to_id").min().reset_index()
+        travel_times = travel_times.drop_nans().group_by('to_id').min()
 
         if self.request.percentiles == [50]:
             travel_time_column = "travel_time"
@@ -175,24 +177,37 @@ class Isochrones(BaseTravelTimeMatrix):
         }
 
         for isochrone in self.isochrones:
-            reached_nodes = (
-                self.destinations.set_index("id")
-                .join(
-                    travel_times[
-                        travel_times[travel_time_column]
-                        <= (isochrone.total_seconds() / 60)
-                    ].set_index("to_id"),
-                    how="inner",
-                )
-                .reset_index()
+            # reached_nodes = (
+            #     self.destinations.set_index("id")
+            #     .join(
+            #         travel_times[
+            #             travel_times[travel_time_column]
+            #             <= (isochrone.total_seconds() / 60)
+            #         ].set_index("to_id"),
+            #         how="inner",
+            #     )
+            #     .reset_index()
+            # )
+            reached_nodes = (  
+                self.destinations.join(  
+                    travel_times.filter(  
+                        polars.col(travel_time_column) <= (isochrone.total_seconds() / 60)  
+                    ),  
+                    left_on="id",  
+                    right_on="to_id",  
+                    how="inner",  
+                )  
             )
 
             # isochrone polygons might be disjoint (e.g., around metro stops)
             if not reached_nodes.empty:
+                # reached_nodes = SpatiallyClusteredGeoDataFrame(
+                #     reached_nodes, eps=(2.0 * self.point_grid_resolution)
+                # ).to_crs(self.transport_network.EQUIDISTANT_CRS)
                 reached_nodes = SpatiallyClusteredGeoDataFrame(
-                    reached_nodes, eps=(2.0 * self.point_grid_resolution)
-                ).to_crs(self.transport_network.EQUIDISTANT_CRS)
-                isochrone_polygons = pandas.concat(
+                    reached_nodes, eps = (2.0 * self.point_grid_resolution)
+                ).with_columns(polars.col('geometry').st.set_srid(self.transport_network.EQUIDISTANT_CRS))
+                isochrone_polygons = polars.concat(
                     [
                         (
                             reached_nodes[reached_nodes["cluster"] != -1]
