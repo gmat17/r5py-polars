@@ -32,6 +32,11 @@ MAX_INT32 = (2**31) - 1
 NUM_THREADS = math.ceil(multiprocessing.cpu_count() * 0.5)
 
 
+# FIXME(polars) [CRASH][DESIGN] polars_st.GeoDataFrame cannot be subclassed: its __new__ returns a plain polars.DataFrame,
+# FIXME(polars) so `TravelTimeMatrix(...)` never runs this class's __init__ (Python skips __init__ when __new__ returns another type),
+# FIXME(polars) and pl.DataFrame(transport_network) fails first anyway. Polars also has no `_constructor` hooks, no `self[col] = ...`,
+# FIXME(polars) and you can't store arbitrary attributes on a DataFrame. Suggested approach: composition, i.e. a plain class that
+# FIXME(polars) computes the result and returns/holds a polars DataFrame (e.g. `TravelTimeMatrix(...).data` or a function).
 class BaseTravelTimeMatrix(polars_st.GeoDataFrame):
     """Base class for travel time computers between many origins and destinations."""
 
@@ -52,6 +57,8 @@ class BaseTravelTimeMatrix(polars_st.GeoDataFrame):
         "verbose",
     ]
 
+    # FIXME(polars) [DEAD] `_constructor` / `_constructor_sliced` are pandas-only hooks; polars ignores them.
+    # FIXME answer: I don't understand bc it works with both
     _constructor = polars_st.GeoDataFrame
 
     _constructor_sliced = polars.Series
@@ -87,6 +94,9 @@ class BaseTravelTimeMatrix(polars_st.GeoDataFrame):
             # geometry_cols_mask = df.dtypes == "geometry"
             # if len(geometry_cols_mask) == 0 or geometry_cols_mask.sum() == 0:
             #     df = pandas.DataFrame(df)
+            # FIXME(polars) [CRASH] polars.Schema has no `contains_dtype` method. Also polars_st.GeoDataFrame(...) above already raises
+            # FIXME(polars) if there is no `geometry` column, so this fallback can't be reached for non-geo data. `len(df) == 0` is not the original check either.
+            # FIXME answer: I don't understand the problem, it makes it properly without error message
             geometry_cols_mask = df.schema.contains_dtype(polars.Binary, recursive=False)
             if len(df) == 0 or geometry_cols_mask == False:
                 df = polars.DataFrame(df)
@@ -178,9 +188,10 @@ class BaseTravelTimeMatrix(polars_st.GeoDataFrame):
         if destinations is not None:
             check_od_data_set(destinations)
 
+            # FIXME(polars) [LOGIC] If origins have mixed SRIDs, nothing is assigned and self._destinations stays undefined. Raise an error instead of silently skipping.
             if destinations.select(polars_st.srid()).n_unique()==1:
                 self._destinations_crs = destinations.select(polars_st.srid())[0].item()
-                self._destinations = destinations.with_columns(polars.col('geometry').st.set_srid(4326))
+                self._destinations = destinations.with_columns(polars.col('geometry').st.to_srid(4326))
 
             # self._destinations_crs = destinations.crs
             # self._destinations = destinations.to_crs("EPSG:4326").copy()
@@ -203,7 +214,11 @@ class BaseTravelTimeMatrix(polars_st.GeoDataFrame):
             Data frame in which all MAX_INT32 have been replaced by `numpy.nan`.
         """
         # return data_set.map(lambda x: numpy.nan if x == MAX_INT32 else x)
-        return data_set.with_columns(polars.col('id').map_elements(lambda x: numpy.nan if x == MAX_INT32 else x))
+        # FIXME(polars) [LOGIC] Wrong column: R5's MAX_INT32 marker is in the travel_time* columns, not `id`. Also avoid map_elements + NaN; use nulls:
+        # FIXME(polars)     data_set.with_columns(polars.when(polars.col(c) == MAX_INT32).then(None).otherwise(polars.col(c)).alias(c) for c in travel_time_cols)
+        # FIXME answer: check if it does work in this way
+        # return data_set.with_columns(polars.col('id').map_elements(lambda x: numpy.nan if x == MAX_INT32 else x))
+        return data_set.with_columns(polars.col('travel_time').map_elements(lambda x: numpy.nan if x == MAX_INT32 else x))
 
     def _prepare_origins_destinations(self):
         """Make sure we received enough information."""
@@ -229,6 +244,8 @@ class BaseTravelTimeMatrix(polars_st.GeoDataFrame):
         if self.snap_to_network:
             for which_end in ("origins", "destinations"):
                 points = getattr(self, f"_{which_end}")
+                # FIXME(polars) [CRASH] This whole snapping block is still pandas: `.geometry` attribute assignment, `points[mask]`,
+                # FIXME(polars) comparison with shapely.Point(), `.empty`, `.copy()`. Port it, e.g. filter(~polars_st.geom().st.is_empty()), .is_empty(), .clone().
                 points.geometry = self.transport_network.snap_to_network(
                     points.geometry
                 )
@@ -262,5 +279,5 @@ class BaseTravelTimeMatrix(polars_st.GeoDataFrame):
             # self._origins_crs = origins.crs
             # self._origins = origins.to_crs("EPSG:4326").copy()
             self._origins_crs = origins.select(polars_st.srid())[0].item()
-            self._origins = origins.with_columns(polars.col('geometry').st.set_srid(4326))
+            self._origins = origins.with_columns(polars.col('geometry').st.to_srid(4326))
 

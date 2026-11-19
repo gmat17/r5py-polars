@@ -134,9 +134,12 @@ class DetailedItineraries(BaseTravelTimeMatrix):
                 category=FutureWarning,
             )
             for column in data.columns:
+                # FIXME(polars) [LOGIC] Re-binding `self` only changes the local variable; the object returned to the caller never gets the data.
+                # FIXME(polars) The loop also re-adds all columns once per column. See the subclassing note in base_travel_time_matrix.py.
                 self = self.with_columns([data[c] for c in data.columns])
             
             # self.set_geometry("geometry") ????? <-- maybe it is necessary for st as well???
+            # FIXME(polars) [LOGIC] Same: `self = ...` is discarded. polars_st.GeoDataFrame(...) is needed only if `geometry` is not parsed yet.
             self = polars_st.GeoDataFrame(self)
 
         del self.transport_network
@@ -175,6 +178,7 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         ) as parallel:
             matrices = parallel(
                 joblib.delayed(self._travel_details_per_od_pair)(from_id, to_id)
+                # FIXME(polars) [CRASH] iter_rows() yields plain tuples (from_id, to_id), not (index, row). Use `for from_id, to_id in self.od_pairs.iter_rows()`.
                 for _, (from_id, to_id) in self.od_pairs.iter_rows()
             )
             # od_matrix = pandas.concat(
@@ -182,6 +186,7 @@ class DetailedItineraries(BaseTravelTimeMatrix):
             #     ignore_index=True,
             # )
             od_matrix = polars.concat(  
+            # FIXME(polars) [CHECK] If `matrices` is empty (no OD pairs), matrices[0] raises IndexError.
             [matrix.cast(matrices[0].schema) for matrix in matrices]  
         )
 
@@ -207,6 +212,8 @@ class DetailedItineraries(BaseTravelTimeMatrix):
                 self.destinations.select('id'),
                 how='cross',
                 suffix='_destination' # polars allows to give suffix only on right side
+            # FIXME(polars) [CHECK] The resulting columns are `id` and `id_destination` (not id_origin/id_destination). Fine for iter_rows,
+            # FIXME(polars) but rename them if anything downstream expects `id_origin`.
             )
         else:
             # origins and destinations are same length, run one-to-one routing
@@ -219,8 +226,9 @@ class DetailedItineraries(BaseTravelTimeMatrix):
 
             self.od_pairs = polars.DataFrame(
                 {
-                    "id_origin": self.origins.select('id'),
-                    "id_destination": self.destinations.select('id'),
+                    # FIXME(polars) [CRASH] .select('id') returns a DataFrame, not a Series, so it can't be a dict value. Use self.origins['id'] / self.destinations['id'].
+                    "id_origin": self.origins['id'],
+                    "id_destination": self.destinations['id'],
                 }
             )
 
@@ -228,7 +236,7 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         # origin = self.origins[self.origins.id == from_id]
         # destination = self.destinations[self.destinations.id == to_id]
         origin = self.origins.filter(polars.col('id')==from_id)
-        destination = self.destinations.select(polars.col('id') == to_id)
+        destination = self.destinations.filter(polars.col('id') == to_id)
 
         request = copy.copy(self.request)
         # request._regional_task.fromLat = origin.geometry.item().y
@@ -236,10 +244,10 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         # request._regional_task.toLat = destination.geometry.item().y
         # request._regional_task.toLon = destination.geometry.item().x
 
-        request._regional_task.fromLat = origin.select(polars_st.geom().st.y())
-        request._regional_task.fromLon = origin.select(polars_st.geom().st.x())
-        request._regional_task.toLat = destination.select(polars_st.geom().st.y())
-        request._regional_task.toLon = destination.select(polars_st.geom().st.x())
+        request._regional_task.fromLat = origin.select(polars_st.geom().st.y()).item()
+        request._regional_task.fromLon = origin.select(polars_st.geom().st.x()).item()
+        request._regional_task.toLat = destination.select(polars_st.geom().st.y()).item()
+        request._regional_task.toLon = destination.select(polars_st.geom().st.x()).item()
 
         trip_planner = TripPlanner(self.transport_network, request)
         trips = trip_planner.trips

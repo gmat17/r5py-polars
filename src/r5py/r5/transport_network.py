@@ -34,6 +34,9 @@ import com.conveyal.osmlib
 import com.conveyal.r5
 import java.io
 
+# added
+import polars_st
+
 __all__ = ["TransportNetwork"]
 
 
@@ -295,7 +298,8 @@ class TransportNetwork:
 
         Arguments
         ---------
-        points : geopandas.GeoSeries
+        # points : geopandas.GeoSeries
+        points : polars_st.GeoSeries
             point geometries that will be snapped to the network
         radius : float
             Search radius around each `point`
@@ -307,17 +311,36 @@ class TransportNetwork:
             point geometries that have been snapped to the network,
             using the same index and order as the input `points`
         """
-        original_crs = points.crs
-        return (
-            points.to_crs("EPSG:4326")
-            .apply(
-                functools.partial(
-                    self.street_layer.find_split,
-                    radius=radius,
-                    street_mode=street_mode,
-                )
-            )
-            .to_crs(original_crs)
+        # original_crs = points.crs
+        # return (
+        #     points.to_crs("EPSG:4326")
+        #     .apply(
+        #         functools.partial(
+        #             self.street_layer.find_split,
+        #             radius=radius,
+        #             street_mode=street_mode,
+        #         )
+        #     )
+        #     .to_crs(original_crs)
+        # )
+
+        # FIXME(polars) [CRASH] `original_srid` is never defined. Read it first, e.g. original_srid = points.select(polars_st.srid()).item(0, 0)
+        # FIXME(polars) [CRASH] `points.with_columns` needs a DataFrame, but callers pass a column / single value (docstring says GeoSeries). Pick one input type and update the callers.
+        # FIXME(polars) [LOGIC] from_shapely() output has SRID 0, so the final .st.to_srid(original_srid) has no source CRS to convert from. Add .st.set_srid(4326) before .st.to_srid(original_srid).
+        return points.with_columns(  
+            geometry=polars_st.from_shapely(  
+                polars_st.geom().st.to_srid(4326)          # to_crs("EPSG:4326") → to_srid(int)  
+                .st.to_shapely()                            # EWKB → shapely objects  
+                .map_elements(  
+                    functools.partial(  
+                        self.street_layer.find_split,  
+                        radius=radius,  
+                        street_mode=street_mode,  
+                    ),  
+                    # FIXME(polars) [CRASH] `pl` is not imported in this module. Use `polars.Object` (and `import polars`).
+                    return_dtype=pl.Object,  
+                )  
+            ).st.to_srid(original_srid)                     # to_crs(original_crs)  
         )
 
     @functools.cached_property
