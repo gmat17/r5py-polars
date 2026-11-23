@@ -9,7 +9,7 @@ import hashlib
 import pathlib
 import pickle
 import warnings
-
+import shapely
 import jpype
 import jpype.types
 
@@ -35,6 +35,7 @@ import com.conveyal.r5
 import java.io
 
 # added
+import polars
 import polars_st
 
 __all__ = ["TransportNetwork"]
@@ -324,23 +325,24 @@ class TransportNetwork:
         #     .to_crs(original_crs)
         # )
 
-        # FIXME(polars) [CRASH] `original_srid` is never defined. Read it first, e.g. original_srid = points.select(polars_st.srid()).item(0, 0)
-        # FIXME(polars) [CRASH] `points.with_columns` needs a DataFrame, but callers pass a column / single value (docstring says GeoSeries). Pick one input type and update the callers.
-        # FIXME(polars) [LOGIC] from_shapely() output has SRID 0, so the final .st.to_srid(original_srid) has no source CRS to convert from. Add .st.set_srid(4326) before .st.to_srid(original_srid).
-        return points.with_columns(  
-            geometry=polars_st.from_shapely(  
-                polars_st.geom().st.to_srid(4326)          # to_crs("EPSG:4326") → to_srid(int)  
-                .st.to_shapely()                            # EWKB → shapely objects  
-                .map_elements(  
-                    functools.partial(  
-                        self.street_layer.find_split,  
-                        radius=radius,  
-                        street_mode=street_mode,  
-                    ),  
-                    # FIXME(polars) [CRASH] `pl` is not imported in this module. Use `polars.Object` (and `import polars`).
-                    return_dtype=pl.Object,  
-                )  
-            ).st.to_srid(original_srid)                     # to_crs(original_crs)  
+        original_srid = points.select(polars_st.srid()).item(0, 0)
+
+        # find_split talks to R5 (Java), so run it in plain Python:
+        # Java objects can't go inside a polars expression (they would need pickling)
+        shapely_points = (
+            points.select(polars_st.geom().st.to_srid(4326).st.to_shapely())
+            .to_series()
+            .to_list()
+        )
+        snapped = [
+            self.street_layer.find_split(point, radius=radius, street_mode=street_mode)
+            for point in shapely_points
+        ]
+
+        return points.with_columns(
+            geometry=polars.Series(shapely.to_wkb(snapped), dtype=polars.Binary)
+        ).with_columns(
+            polars_st.geom().st.set_srid(4326).st.to_srid(original_srid)
         )
 
     @functools.cached_property

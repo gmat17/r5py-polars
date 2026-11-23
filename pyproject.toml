@@ -3,7 +3,7 @@ build-backend = "setuptools.build_meta"
 requires = ["setuptools>=61.0.0", "wheel"]
 
 [project]
-name = "r5py"
+name = "r5py_st"
 description = "Python wrapper for the R5 routing analysis engine"
 readme = "README.md"
 
@@ -18,12 +18,12 @@ authors = [
 dependencies = [
     "ConfigArgParse",
     "filelock",
-    "geohexgrid",
-    "geopandas",
+    "geohexgrid_pl @ git+https://github.com/gmat17/geohexgrid_pl",    
     "joblib",
     "jpype1",
     "numpy",
-    "pandas",
+    "polars",
+    "polars-st",
     "psutil",
     "pyproj",
     "rasterio",
@@ -31,6 +31,7 @@ dependencies = [
     "scikit-learn",
     "shapely",
     "simplification",
+    "cloudpickle",
     "typing_extensions; python_version < '3.13'"
 ]
 requires-python = ">=3.10"
@@ -95,11 +96,11 @@ Repository = "https://github.com/r5py/r5py.git"
 
 [tool.coverage.paths]
 equivalent_sources = [
-    "src/r5py/",
-    ".virtualenv/lib/python*/site-packages/r5py/",
-    "/opt/hostedtoolcache/Python/*/x64/lib/python*/site-packages/r5py/",
-    "/Library/Frameworks/Python.framework/Versions/*/lib/python*/site-packages/r5py/",
-    "C:/hostedtoolcache/windows/Python/*/x64/Lib/site-packages/r5py/"
+    "src/r5py_st/",
+    ".virtualenv/lib/python*/site-packages/r5py_st/",
+    "/opt/hostedtoolcache/Python/*/x64/lib/python*/site-packages/r5py_st/",
+    "/Library/Frameworks/Python.framework/Versions/*/lib/python*/site-packages/r5py_st/",
+    "C:/hostedtoolcache/windows/Python/*/x64/Lib/site-packages/r5py_st/"
 ]
 
 [tool.coverage.report]
@@ -132,7 +133,7 @@ good-names = ["i", "j", "k", "e", "ex", "id", "Run", "_"]
 max-line-length = 88
 
 [tool.pytest.ini_options]
-addopts = "-p no:faulthandler --cov=r5py --cov-report term-missing --cov-report xml --import-mode=importlib --junitxml=junit.xml -o junit_family=legacy"
+addopts = "-p no:faulthandler --cov=r5py_st --cov-report term-missing --cov-report xml --import-mode=importlib --junitxml=junit.xml -o junit_family=legacy"
 filterwarnings = [
     "error",
     "ignore:Could not find R5 jar, trying to download it from upstream",
@@ -141,4 +142,4 @@ filterwarnings = [
 testpaths = ["tests"]
 
 [tool.setuptools.dynamic]
-version = {attr = "r5py.__version__"}
+version = {attr = "r5py_st.__version__"}

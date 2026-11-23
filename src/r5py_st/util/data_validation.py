@@ -25,8 +25,6 @@ def check_od_data_set(od_data_set):
         raise NoIDColumnError("Data set must contain an 'id' column.")
     if not od_data_set["id"].n_unique() == od_data_set.height:
         raise NonUniqueIDError("Id values must be unique.")
-    # if od_data_set.crs is False:
-    # FIXME(polars) [LOGIC] Condition is inverted: it raises when every row HAS an SRID. A missing CRS is SRID 0, so use
-    # FIXME(polars)     `if (od_data_set.select(polars_st.srid()) == 0).to_series().any():`
-    if (od_data_set.select(polars_st.srid()) != 0).to_series().all():
+    # if (od_data_set.select(polars_st.srid()) != 0).to_series().all():
+    if (od_data_set.select(polars_st.srid()) == 0).to_series().any():
         raise NoCrsError("Data set has to have a coordinate reference system defined.")

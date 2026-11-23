@@ -2,6 +2,9 @@
 
 """Wraps a com.conveyal.r5.analyst.cluster.RegionalTask."""
 
+import polars
+import polars_st
+
 import collections.abc
 import datetime
 import warnings
@@ -281,11 +284,11 @@ class RegionalTask:
             data_output_stream.writeInt(len(destinations))
 
             # then, data columns, one by one, then still ‘opportunties’
-            for id_ in destinations.id.astype(str):
+            for id_ in destinations["id"].cast(polars.String):
                 data_output_stream.writeUTF(id_)
-            for lat in destinations.geometry.y:
+            for lat in destinations.select(polars_st.geom().st.y()).to_series():
                 data_output_stream.writeDouble(lat)
-            for lon in destinations.geometry.x:
+            for lon in destinations.select(polars_st.geom().st.x()).to_series():
                 data_output_stream.writeDouble(lon)
             for _ in range(len(destinations)):
                 data_output_stream.writeDouble(0)  # ‘opportunities’

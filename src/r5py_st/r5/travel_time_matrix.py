@@ -6,6 +6,7 @@ import copy
 
 # import pandas
 import polars
+import polars_st
 
 from .base_travel_time_matrix import BaseTravelTimeMatrix
 from ..util import start_jvm
@@ -72,11 +73,7 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
             snap_to_network,
             **kwargs,
         )
-        data = self._compute()
-        # FIXME(polars) [CRASH] polars DataFrames don't support `self[column] = ...` (and `self` is not a real DataFrame subclass; see base_travel_time_matrix).
-        for column in data.columns:
-            self
-            self[column] = data[column]
+        self.data = self._compute()
         del self.transport_network
 
     def _compute(self):
@@ -96,11 +93,9 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
         """
         self._prepare_origins_destinations()
         # self.request.destinations = self.destinations
-        # FIXME(polars) [CRASH] RegionalTask has no __setitem__; use `self.request.destinations = self.destinations`.
-        # FIXME(polars) [CRASH] RegionalTask.destinations setter (regional_task.py ~line 272) is still pandas: `destinations.id.astype(str)`,
-        # FIXME(polars) `destinations.geometry.y/.x`. Port it, e.g. `destinations['id'].cast(polars.String)` and `destinations.select(polars_st.geom().st.y()).to_series()`.
-        self.request['destinations'] = self.destinations
-
+        self._prepare_origins_destinations()
+        self.request.destinations = self.destinations
+        
         # od_matrix = pandas.concat(
         #     [self._travel_times_per_origin(from_id) for from_id in self.origins.id],
         #     ignore_index=True,
@@ -108,13 +103,10 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
 
         od_matrix = polars.concat(
             [self._travel_times_per_origin(from_id) for from_id in self.origins['id']],
-            # FIXME(polars) [CRASH] polars.concat() has no `ignore_index` argument (polars has no index). Remove it.
-            ignore_index=True,
         )
 
         try:
             # od_matrix = od_matrix.to_crs(self._origins_crs)
-            # FIXME(polars) [NOTE] polars has no `to_crs`, so this always hits AttributeError and does nothing. That's OK because the TTM has no geometry, but the try block can be removed.
             od_matrix = od_matrix.to_crs(self._origins_crs)
         except AttributeError:  # (not a GeoDataFrame)
             pass
@@ -159,29 +151,25 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
         #     }
         # )
 
-        od_matrix = polars.DataFrame(
-            {
-                "from_id": polars.Series(dtype=str),
-                "to_id": polars.Series(dtype=str),
-            }
-            | {
-                f"travel_time_p{percentile:d}": polars.Series(dtype=float)
-                for percentile in self.request.percentiles
-            }
-        )
+        n = self.destinations.height
+        from_dtype = self.origins.schema["id"]
+        to_dtype = self.destinations.schema["id"]
 
-        # first assign columns with correct length (`to_id`),
-        # only then fill `from_id` (it’s a scalar)
-        # FIXME(polars) [CRASH] No column assignment in polars, and no attribute access (`.id`). Build the frame directly instead:
-        # FIXME(polars)     polars.DataFrame({'from_id': [str(from_id)] * n, 'to_id': self.destinations['id'].cast(polars.String), ...})
-        od_matrix["to_id"] = self.destinations.id
-        # od_matrix["to_id"] = self.destinations.id
-        od_matrix["from_id"] = from_id
+        if from_dtype == to_dtype:
+            od_matrix = polars.DataFrame({
+                "from_id": polars.repeat(from_id, n, dtype=from_dtype, eager=True),
+                "to_id": self.destinations["id"],
+            })
+        else:
+            od_matrix = polars.DataFrame({
+                "from_id": polars.repeat(str(from_id), n, dtype=polars.String, eager=True),
+                "to_id": self.destinations["id"].cast(polars.String),
+            })
 
         for p, percentile in enumerate(self.request.percentiles):
-            # FIXME(polars) [CHECK] getValues()[p] is a Java int[]. Convert it explicitly (list(...) / numpy.asarray) before building a polars column.
+            column = f"travel_time_p{percentile:d}"
             travel_times = results.travelTimes.getValues()[p]
-            od_matrix[f"travel_time_p{percentile:d}"] = travel_times
+            od_matrix = od_matrix.with_columns(polars.Series(column, travel_times))
 
             # R5 always routes from/to next street segment
             # (results in >0 travel time for from_id==to_id)
@@ -190,24 +178,21 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
             #     f"travel_time_p{percentile:d}",
             # ] = 0
             od_matrix = od_matrix.with_columns(
-                polars.when(polars.col('from_id')==polars.col('to_id'))
+                polars.when(polars.col("from_id") == polars.col("to_id"))
                 .then(0)
-                .otherwise(polars.col(f'travel_time_p{percentile:d}'))
-                .alias(f'travel_time_p{percentile:d}')
-            # FIXME(polars) [LOGIC] This .filter(from_id == to_id) keeps ONLY the diagonal and throws away every other OD pair! Delete the .filter(...).
-            ).filter(polars.col('from_id')==polars.col('to_id'))
+                .otherwise(polars.col(column))
+                .alias(column)
+            )
 
         # rename percentile column if only median requested (the default)
         if self.request.percentiles == [50]:
-            # FIXME(polars) [CRASH] polars rename takes a mapping directly: `.rename({'travel_time_p50': 'travel_time'})` (there is no `columns=`).
-            od_matrix = od_matrix.rename(columns={"travel_time_p50": "travel_time"})
+            od_matrix = od_matrix.rename({"travel_time_p50": "travel_time"})
 
         # R5’s NULL value is MAX_INT32
         od_matrix = self._fill_nulls(od_matrix)
 
         # re-index (and don’t keep the old index as a new column)
-        # FIXME(polars) [CRASH] polars has no index, so there is no reset_index. Delete this line.
-        od_matrix = od_matrix.reset_index(drop=True)
+        # od_matrix = od_matrix.reset_index(drop=True)
 
         return od_matrix
 
@@ -215,11 +200,13 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
         request = copy.copy(self.request)
         # request.origin = self.origins[self.origins.id == from_id].geometry.item()
         # request['origin'] = self.origins[self.origins['id'] == from_id].geometry.item()
-        # FIXME(polars) [CRASH] polars doesn't support boolean-mask indexing `df[mask]`; use .filter(polars.col('id') == from_id).
-        # FIXME(polars) [CRASH] The geometry is WKB bytes, not a shapely Point, so `.y/.x` in RegionalTask.origin fail. Convert it:
-        # FIXME(polars)     self.origins.filter(...).select(polars_st.geom().st.to_shapely()).item()
-        # FIXME(polars) [CRASH] `request['origin'] = ...` needs __setitem__; use `request.origin = ...`.
-        request['origin'] = self.origins[self.origins['id'] == from_id]['geometry'].item()
+        # request['origin'] = self.origins[self.origins['id'] == from_id]['geometry'].item()
+
+        request.origin = (
+            self.origins.filter(polars.col('id')==from_id)
+            .select(polars_st.geom().st.to_shapely())
+            .item()
+        )
 
         travel_time_computer = com.conveyal.r5.analyst.TravelTimeComputer(
             request, self.transport_network

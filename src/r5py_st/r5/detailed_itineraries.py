@@ -24,10 +24,10 @@ class DetailedItineraries(BaseTravelTimeMatrix):
 
     COLUMNS = ["from_id", "to_id", "option"] + Trip.COLUMNS
 
-    _r5py_attributes = BaseTravelTimeMatrix._r5py_attributes + [
-        "all_to_all",
-        "od_pairs",
-    ]
+    # _r5py_attributes = BaseTravelTimeMatrix._r5py_attributes + [
+    #     "all_to_all",
+    #     "od_pairs",
+    # ]
 
     def __init__(
         self,
@@ -123,7 +123,7 @@ class DetailedItineraries(BaseTravelTimeMatrix):
 
         self.od_pairs = None
 
-        data = self._compute()
+        self.data = self._compute()
         with warnings.catch_warnings():
             warnings.filterwarnings(
                 "ignore",
@@ -133,14 +133,11 @@ class DetailedItineraries(BaseTravelTimeMatrix):
                 ),
                 category=FutureWarning,
             )
-            for column in data.columns:
-                # FIXME(polars) [LOGIC] Re-binding `self` only changes the local variable; the object returned to the caller never gets the data.
-                # FIXME(polars) The loop also re-adds all columns once per column. See the subclassing note in base_travel_time_matrix.py.
-                self = self.with_columns([data[c] for c in data.columns])
+            # for column in data.columns:
+            #     self = self.with_columns([data[c] for c in data.columns])
             
-            # self.set_geometry("geometry") ????? <-- maybe it is necessary for st as well???
-            # FIXME(polars) [LOGIC] Same: `self = ...` is discarded. polars_st.GeoDataFrame(...) is needed only if `geometry` is not parsed yet.
-            self = polars_st.GeoDataFrame(self)
+            # # self.set_geometry("geometry") ????? <-- maybe it is necessary for st as well???
+            # self = polars_st.GeoDataFrame(self)
 
         del self.transport_network
 
@@ -178,21 +175,21 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         ) as parallel:
             matrices = parallel(
                 joblib.delayed(self._travel_details_per_od_pair)(from_id, to_id)
-                # FIXME(polars) [CRASH] iter_rows() yields plain tuples (from_id, to_id), not (index, row). Use `for from_id, to_id in self.od_pairs.iter_rows()`.
-                for _, (from_id, to_id) in self.od_pairs.iter_rows()
+                # for _, (from_id, to_id) in self.od_pairs.iter_rows()
+                for from_id, to_id in self.od_pairs.iter_rows()
             )
             # od_matrix = pandas.concat(
             #     [matrix.astype(matrices[0].dtypes) for matrix in matrices],
             #     ignore_index=True,
             # )
             od_matrix = polars.concat(  
-            # FIXME(polars) [CHECK] If `matrices` is empty (no OD pairs), matrices[0] raises IndexError.
-            [matrix.cast(matrices[0].schema) for matrix in matrices]  
+            # [matrix.cast(matrices[0].schema) for matrix in matrices] 
+            matrices, how="vertical_relaxed" 
         )
 
         # od_matrix = geopandas.GeoDataFrame(od_matrix, crs=self._origins_crs)
         od_matrix = polars_st.GeoDataFrame(od_matrix).with_columns(  
-            polars_st.geom().st.set_srid(self._origins_crs)  
+            polars_st.geom().st.set_srid(4326).st.to_srid(self._origins_crs) 
         )
         return od_matrix
 
@@ -212,8 +209,6 @@ class DetailedItineraries(BaseTravelTimeMatrix):
                 self.destinations.select('id'),
                 how='cross',
                 suffix='_destination' # polars allows to give suffix only on right side
-            # FIXME(polars) [CHECK] The resulting columns are `id` and `id_destination` (not id_origin/id_destination). Fine for iter_rows,
-            # FIXME(polars) but rename them if anything downstream expects `id_origin`.
             )
         else:
             # origins and destinations are same length, run one-to-one routing
@@ -226,7 +221,6 @@ class DetailedItineraries(BaseTravelTimeMatrix):
 
             self.od_pairs = polars.DataFrame(
                 {
-                    # FIXME(polars) [CRASH] .select('id') returns a DataFrame, not a Series, so it can't be a dict value. Use self.origins['id'] / self.destinations['id'].
                     "id_origin": self.origins['id'],
                     "id_destination": self.destinations['id'],
                 }
