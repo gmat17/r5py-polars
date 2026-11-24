@@ -70,7 +70,7 @@ class TransportNetwork:
         elevation_model : str | pathlib.Path | list[str, pathlib.Path]
             file path(s) to one or more digital elevation models in TIF format,
             single-band, the value of which is the elevation in metres
-        elevation_cost_function : r5py.ElevationCostFunction
+        elevation_cost_function : r5py_st.ElevationCostFunction
             which algorithm to use to compute the added effort and travel time
             of slopes
         allow_errors : bool
@@ -193,7 +193,7 @@ class TransportNetwork:
     @classmethod
     def from_directory(cls, path):
         """
-        Find input data in `path`, load an `r5py.TransportNetwork`.
+        Find input data in `path`, load an `r5py_st.TransportNetwork`.
 
         This mimicks r5r’s behaviour to accept a directory path
         as the only input to `setup_r5()`.
@@ -211,7 +211,7 @@ class TransportNetwork:
         Returns
         -------
         TransportNetwork
-            A fully initialised r5py.TransportNetwork
+            A fully initialised r5py_st.TransportNetwork
         """
         path = pathlib.Path(path)
         try:
@@ -299,7 +299,6 @@ class TransportNetwork:
 
         Arguments
         ---------
-        # points : geopandas.GeoSeries
         points : polars_st.GeoSeries
             point geometries that will be snapped to the network
         radius : float
@@ -308,23 +307,10 @@ class TransportNetwork:
 
         Returns
         -------
-        geopandas.GeoSeries
+        polars_st.GeoSeries
             point geometries that have been snapped to the network,
             using the same index and order as the input `points`
         """
-        # original_crs = points.crs
-        # return (
-        #     points.to_crs("EPSG:4326")
-        #     .apply(
-        #         functools.partial(
-        #             self.street_layer.find_split,
-        #             radius=radius,
-        #             street_mode=street_mode,
-        #         )
-        #     )
-        #     .to_crs(original_crs)
-        # )
-
         original_srid = points.select(polars_st.srid()).item(0, 0)
 
         # find_split talks to R5 (Java), so run it in plain Python:

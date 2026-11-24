@@ -4,7 +4,6 @@
 
 import copy
 
-# import pandas
 import polars
 import polars_st
 
@@ -33,23 +32,23 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
         """
         Compute travel times between many origins and destinations.
 
-        ``r5py.TravelTimeMatrix`` are child classes of ``pandas.DataFrame`` and
-        support all of their methods and properties,
-        see https://pandas.pydata.org/docs/
+        ``r5py_st.TravelTimeMatrix`` result is available as `.data`, a `polars_st.GeoDataFrame object`.
+        All functions from `polars` and `polars_st` are working.
+        See https://docs.pola.rs/api/python/stable/reference/index.html and https://oreilles.github.io/polars-st/
 
         Arguments
         ---------
-        transport_network : r5py.TransportNetwork | tuple(
+        transport_network : r5py_st.TransportNetwork | tuple(
         pathlib.Paths | str, list(pathlib.Path | str))
             The transport network to route on. This can either be a readily
-            initialised r5py.TransportNetwork or a tuple of the parameters
+            initialised r5py_st.TransportNetwork or a tuple of the parameters
             passed to ``TransportNetwork.__init__()``: the path to an
             OpenStreetMap extract in PBF format, and a list of zero of more
             paths to GTFS transport schedule files.
-        origins : geopandas.GeoDataFrame
+        origins : polars_st.GeoDataFrame
             Places to find a route _from_
             Has to have a point geometry, and at least an `id` column
-        destinations : geopandas.GeoDataFrame (optional)
+        destinations : polars_st.GeoDataFrame (optional)
             Places to find a route _to_
             Has to have a point geometry, and at least an `id` column
             If omitted, use same data set as for origins
@@ -59,7 +58,7 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
             `com.conveyal.r5.streets.StreetLayer.LINK_RADIUS_METERS`) is used,
             if `int`, use `snap_to_network` meters as the search radius.
         **kwargs : mixed
-            Any arguments than can be passed to r5py.RegionalTask:
+            Any arguments than can be passed to r5py_st.RegionalTask:
             ``departure``, ``departure_time_window``, ``percentiles``,
             ``transport_modes``, ``access_modes``, ``egress_modes``,
             ``max_time``, ``max_time_walking``, ``max_time_cycling``,
@@ -82,31 +81,27 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
 
         Returns
         -------
-        pandas.DataFrame
+        polars.DataFrame
             A data frame containing the columns ``from_id``, ``to_id``, and
-            ``travel_time``, where ``travel_time`` is the median calculated
-            travel time between ``from_id`` and ``to_id`` or ``numpy.nan``
+            ``travel_time``. ``from_id`` and ``to_id`` keep the datatype of the 
+            ``id`` column. ``travel_time`` is the median calculated
+            travel time between ``from_id`` and ``to_id`` or ``null``
             if no connection with the given parameters was found.
-            If non-default ``percentiles`` were requested: one or more columns
-            ``travel_time_p{:02d}`` representing the particular percentile of
-            travel time.
+            If non-default ``percentiles`` were requested, there is one column
+            ``travel_time_p{percentile}`` per percentile instead (for example
+            ``travel_time_p25``)
         """
         self._prepare_origins_destinations()
         # self.request.destinations = self.destinations
         self._prepare_origins_destinations()
         self.request.destinations = self.destinations
         
-        # od_matrix = pandas.concat(
-        #     [self._travel_times_per_origin(from_id) for from_id in self.origins.id],
-        #     ignore_index=True,
-        # )
 
         od_matrix = polars.concat(
             [self._travel_times_per_origin(from_id) for from_id in self.origins['id']],
         )
 
         try:
-            # od_matrix = od_matrix.to_crs(self._origins_crs)
             od_matrix = od_matrix.to_crs(self._origins_crs)
         except AttributeError:  # (not a GeoDataFrame)
             pass
@@ -119,7 +114,7 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
         Parse data as returned from
         `com.conveyal.r5.analyst.TravelTimeComputer.computeTravelTimes()`, cast
         data to Python types, and return as a `pandas.Dataframe`. Because of the
-        way r5py and R5 interact, this parses the results of routing from one
+        way r5py_st and R5 interact, this parses the results of routing from one
         origin to many (all) destinations.
 
         Arguments
@@ -130,26 +125,16 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
 
         Returns
         -------
-        pandas.DataFrame
+        polars.DataFrame
             A data frame containing the columns ``from_id``, ``to_id``, and
-            ``travel_time``, where ``travel_time`` is the median calculated
-            travel time between ``from_id`` and ``to_id`` or ``numpy.nan``
+            ``travel_time``. ``from_id`` and ``to_id`` keep the datatype of the 
+            ``id`` column. ``travel_time`` is the median calculated
+            travel time between ``from_id`` and ``to_id`` or ``null``
             if no connection with the given parameters was found.
-            If non-default ``percentiles`` were requested: one or more columns
-            ``travel_time_p{:02d}`` representing the particular percentile of
-            travel time.
+            If non-default ``percentiles`` were requested, there is one column
+            ``travel_time_p{percentile}`` per percentile instead (for example
+            ``travel_time_p25``)
         """
-        # First, create an empty DataFrame (this forces column types)
-        # od_matrix = pandas.DataFrame(
-        #     {
-        #         "from_id": pandas.Series(dtype=str),
-        #         "to_id": pandas.Series(dtype=str),
-        #     }
-        #     | {
-        #         f"travel_time_p{percentile:d}": pandas.Series(dtype=float)
-        #         for percentile in self.request.percentiles
-        #     }
-        # )
 
         n = self.destinations.height
         from_dtype = self.origins.schema["id"]
@@ -171,12 +156,6 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
             travel_times = results.travelTimes.getValues()[p]
             od_matrix = od_matrix.with_columns(polars.Series(column, travel_times))
 
-            # R5 always routes from/to next street segment
-            # (results in >0 travel time for from_id==to_id)
-            # od_matrix.loc[
-            #     (od_matrix.from_id == od_matrix.to_id),
-            #     f"travel_time_p{percentile:d}",
-            # ] = 0
             od_matrix = od_matrix.with_columns(
                 polars.when(polars.col("from_id") == polars.col("to_id"))
                 .then(0)
@@ -191,16 +170,10 @@ class TravelTimeMatrix(BaseTravelTimeMatrix):
         # R5’s NULL value is MAX_INT32
         od_matrix = self._fill_nulls(od_matrix)
 
-        # re-index (and don’t keep the old index as a new column)
-        # od_matrix = od_matrix.reset_index(drop=True)
-
         return od_matrix
 
     def _travel_times_per_origin(self, from_id):
         request = copy.copy(self.request)
-        # request.origin = self.origins[self.origins.id == from_id].geometry.item()
-        # request['origin'] = self.origins[self.origins['id'] == from_id].geometry.item()
-        # request['origin'] = self.origins[self.origins['id'] == from_id]['geometry'].item()
 
         request.origin = (
             self.origins.filter(polars.col('id')==from_id)

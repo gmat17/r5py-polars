@@ -56,7 +56,7 @@ class RegionalTask:
         RegionalTasks underlie virtually all major computations carried out,
         such as, e.g., `TravelTimeMatrix` or `AccessibilityEstimator`.
 
-        In **r5py**, there is usually no need to explicitely create a
+        In **r5py_st**, there is usually no need to explicitely create a
         `RegionalTask`. Rather, the constructors to the computation classes
         (`TravelTimeMatrix`, `AccessibilityEstimator`, ...) accept the
         arguments, and pass them through to an internally handled
@@ -64,11 +64,11 @@ class RegionalTask:
 
         Arguments
         ---------
-        transport_network : r5py.TransportNetwork
+        transport_network : r5py_st.TransportNetwork
             The street + public transport network to route on
         origin : shapely.geometry.Point
             Point to route from
-        destinations : geopandas.GeoDataFrame
+        destinations : polars_st.GeoDataFrame
             Points to route to, has to have at least an ``id`` column and a
             geometry
         departure : datetime.datetime
@@ -81,15 +81,15 @@ class RegionalTask:
             Return the travel time for these percentiles of all computed trips,
             by travel time. By default, return the median travel time. Default:
             [50]
-        transport_modes : list[r5py.TransportMode] or list[str]
-            The mode of transport to use for routing. Can be a r5py mode
+        transport_modes : list[r5py_st.TransportMode] or list[str]
+            The mode of transport to use for routing. Can be a r5py_st mode
             enumerable, or a string representation (e.g. "TRANSIT") Default:
-            [r5py.TransportMode.TRANSIT] (all public transport)
-        access_modes : list[r5py.TransportMode] or list[str]
-            Mode of transport to public transport stops. Can be a r5py mode
+            [r5py_st.TransportMode.TRANSIT] (all public transport)
+        access_modes : list[r5py_st.TransportMode] or list[str]
+            Mode of transport to public transport stops. Can be a r5py_st mode
             object, or a string representation (e.g. "WALK") Default:
-            [r5py.TransportMode.WALK]
-        egress_modes : list[r5py.TransportMode]
+            [r5py_st.TransportMode.WALK]
+        egress_modes : list[r5py_st.TransportMode]
             Mode of transport from public transport stops. Default: access_modes
         max_time : datetime.timedelta
             Maximum trip duration. If any of ``max_time_walking``,
@@ -175,7 +175,7 @@ class RegionalTask:
 
     @property
     def access_modes(self):
-        """Route with these modes to reach public transport (r5py.TransportMode)."""
+        """Route with these modes to reach public transport (r5py_st.TransportMode)."""
         return self._access_modes
 
     @access_modes.setter
@@ -242,7 +242,7 @@ class RegionalTask:
         **Note:** The value of ``departure_time_window`` should be set with some
         caution. Specifically, setting values near or below the typical headways
         in the studied transit network may lead to routing problems. See `this
-        GitHub discussion <https://github.com/r5py/r5py/issues/292>`_ for
+        GitHub discussion <https://github.com/r5py_st/r5py_st/issues/292>`_ for
         details.
         """
         return self._departure_time_window
@@ -308,7 +308,7 @@ class RegionalTask:
 
     @property
     def egress_modes(self):
-        """Route with these modes from public transport (r5py.TransportMode)."""
+        """Route with these modes from public transport (r5py_st.TransportMode)."""
         return self._egress_modes
 
     @egress_modes.setter
@@ -440,7 +440,7 @@ class RegionalTask:
         try:
             assert isinstance(percentiles, collections.abc.Sequence)
             assert len(percentiles) <= 5  # R5 does not allow more than five percentiles
-            # (compare https://github.com/r5py/r5py/issues/139 )
+            # (compare https://github.com/r5py_st/r5py_st/issues/139 )
         except AssertionError as exception:
             raise ValueError(
                 "Maximum number of percentiles allowed is 5"
@@ -508,7 +508,7 @@ class RegionalTask:
         """
         Get/set the transport modes used to route the main leg of trips.
 
-        (list[r5py.TransportMode])
+        (list[r5py_st.TransportMode])
         """
         return self._transport_modes
 

@@ -4,7 +4,7 @@ requires = ["setuptools>=61.0.0", "wheel"]
 
 [project]
 name = "r5py_st"
-description = "Python wrapper for the R5 routing analysis engine"
+description = "r5py with polars / polars-st: Python wrapper for the R5 routing engine"
 readme = "README.md"
 
 authors = [
@@ -12,7 +12,8 @@ authors = [
     { name = "Willem Klumpenhouwer" },
     { name = "Marcus Sairava" },
     { name = "Rafael Pereira" },
-    { name = "Henrikki Tenkanen" }
+    { name = "Henrikki Tenkanen" },
+    { name = "Gabor Andras Matay-Csepeli"}
 ]
 
 dependencies = [
@@ -42,7 +43,7 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent"
 ]
-keywords = ["accessibility", "transport", "routing", "research"]
+keywords = ["accessibility", "transport", "routing", "research", "polars", "polars_st"]
 license = {text = "GPL-3.0-or-later or MIT"}
 
 dynamic = ["version"]
@@ -55,6 +56,7 @@ dev = [
     "flake8-pyproject",
     "pydocstyle",
     "pylint",
+    "r5py.sampledata.*",
 ]
 docs = [
     "contextily",
@@ -89,10 +91,7 @@ tests = [
 
 
 [project.urls]
-Documentation = "https://r5py.readthedocs.org/"
-Repository = "https://github.com/r5py/r5py.git"
-"Change log" = "https://github.com/r5py/r5py/blob/main/CHANGELOG.md"
-"Bug tracker" = "https://github.com/r5py/r5py/issues"
+Repository = "https://github.com/gmat17/r5py-polars"
 
 [tool.coverage.paths]
 equivalent_sources = [

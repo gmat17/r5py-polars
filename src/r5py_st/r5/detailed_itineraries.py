@@ -6,9 +6,7 @@
 import copy
 import warnings
 
-# import geopandas
 import joblib
-# import pandas
 import polars_st
 import polars
 
@@ -24,11 +22,6 @@ class DetailedItineraries(BaseTravelTimeMatrix):
 
     COLUMNS = ["from_id", "to_id", "option"] + Trip.COLUMNS
 
-    # _r5py_attributes = BaseTravelTimeMatrix._r5py_attributes + [
-    #     "all_to_all",
-    #     "od_pairs",
-    # ]
-
     def __init__(
         self,
         transport_network,
@@ -41,24 +34,28 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         """
         Compute travel times between many origins and destinations.
 
-        ``r5py.DetailedItineraries`` are child classes of
+        ``r5py_st.DetailedItineraries`` are child classes of
         ``geopandas.GeoDataFrame`` and support all of their methods and
         properties, see https://geopandas.org/en/stable/docs.html
 
         Arguments
         ---------
-        transport_network : r5py.TransportNetwork | tuple(str, list(str), dict)
+        transport_network : r5py_st.TransportNetwork | tuple(str, list(str), dict)
             The transport network to route on. This can either be a readily
-            initialised r5py.TransportNetwork or a tuple of the parameters
+            initialised r5py_st.TransportNetwork or a tuple of the parameters
             passed to ``TransportNetwork.__init__()``: the path to an OpenStreetMap
             extract in PBF format, a list of zero of more paths to GTFS transport
             schedule files, and a dict with ``build_config`` options.
-        origins : geopandas.GeoDataFrame
-            Places to find a route _from_
-            Has to have a point geometry, and at least an `id` column
+        origins : polars_st.GeoDataFrame
+            Place(s) to find a route _from_
+            ``polars_st.GeoDataFrame`` must have a valid ``id`` column with a 
+            point geometries in the ``geometry`` column and a SRID set on the 
+            geometries.
         destinations : geopandas.GeoDataFrame (optional)
-            Places to find a route _to_
-            Has to have a point geometry, and at least an `id` column
+            Place(s) to find a route _from_
+            ``polars_st.GeoDataFrame`` must have a valid ``id`` column with a 
+            point geometries in the ``geometry`` column and a SRID set on the 
+            geometries.
             If omitted, use same data set as for origins
         snap_to_network : bool or int, default False
             Should origin an destination points be snapped to the street network
@@ -74,7 +71,7 @@ class DetailedItineraries(BaseTravelTimeMatrix):
             destinations (this is the default, if ``origins`` and ``destinations``
             have different lengths, or if ``destinations`` is omitted)
         **kwargs : mixed
-            Any arguments than can be passed to r5py.RegionalTask:
+            Any arguments than can be passed to r5py_st.RegionalTask:
             ``departure``, ``departure_time_window``, ``percentiles``,
             ``transport_modes``, ``access_modes``, ``egress_modes``,
             ``max_time``, ``max_time_walking``, ``max_time_cycling``,
@@ -133,11 +130,6 @@ class DetailedItineraries(BaseTravelTimeMatrix):
                 ),
                 category=FutureWarning,
             )
-            # for column in data.columns:
-            #     self = self.with_columns([data[c] for c in data.columns])
-            
-            # # self.set_geometry("geometry") ????? <-- maybe it is necessary for st as well???
-            # self = polars_st.GeoDataFrame(self)
 
         del self.transport_network
 
@@ -147,7 +139,7 @@ class DetailedItineraries(BaseTravelTimeMatrix):
 
         Returns
         -------
-        geopandas.GeoDataFrame
+        polars_st.GeoDataFrame
             The resulting detailed routes. For each origin/destination pair,
             multiple route alternatives (‘options’) might be reported that each
             consist of one or more segments. Each segment represents one row.
@@ -156,7 +148,7 @@ class DetailedItineraries(BaseTravelTimeMatrix):
 
             The data frame comprises of the following columns: `from_id`,
             `to_id`, `option` (`int`), `segment` (`int`), `transport_mode`
-            (`r5py.TransportMode`), `departure_time` (`datetime.datetime`),
+            (`r5py_st.TransportMode`), `departure_time` (`datetime.datetime`),
             `distance` (`float`, metres), `travel_time` (`datetime.timedelta`),
             `wait_time` (`datetime.timedelta`), `feed` (`str`, the feed name
             used), `agency_id` (`str` the public transport agency identifier),
@@ -175,19 +167,12 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         ) as parallel:
             matrices = parallel(
                 joblib.delayed(self._travel_details_per_od_pair)(from_id, to_id)
-                # for _, (from_id, to_id) in self.od_pairs.iter_rows()
                 for from_id, to_id in self.od_pairs.iter_rows()
             )
-            # od_matrix = pandas.concat(
-            #     [matrix.astype(matrices[0].dtypes) for matrix in matrices],
-            #     ignore_index=True,
-            # )
             od_matrix = polars.concat(  
-            # [matrix.cast(matrices[0].schema) for matrix in matrices] 
             matrices, how="vertical_relaxed" 
         )
 
-        # od_matrix = geopandas.GeoDataFrame(od_matrix, crs=self._origins_crs)
         od_matrix = polars_st.GeoDataFrame(od_matrix).with_columns(  
             polars_st.geom().st.set_srid(4326).st.to_srid(self._origins_crs) 
         )
@@ -198,27 +183,12 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         super()._prepare_origins_destinations()
 
         if self.all_to_all:
-            # manually create a list of all all-to-all permutations
-            # self.od_pairs = self.origins[["id"]].join(
-            #     self.destinations[["id"]],
-            #     how="cross",
-            #     lsuffix="_origin",
-            #     rsuffix="_destination",
-            # )
             self.od_pairs = self.origins.select('id').join(
                 self.destinations.select('id'),
                 how='cross',
                 suffix='_destination' # polars allows to give suffix only on right side
             )
         else:
-            # origins and destinations are same length, run one-to-one routing
-            # self.od_pairs = pandas.DataFrame(
-            #     {
-            #         "id_origin": self.origins.id.values,
-            #         "id_destination": self.destinations.id.values,
-            #     }
-            # )
-
             self.od_pairs = polars.DataFrame(
                 {
                     "id_origin": self.origins['id'],
@@ -227,16 +197,10 @@ class DetailedItineraries(BaseTravelTimeMatrix):
             )
 
     def _travel_details_per_od_pair(self, from_id, to_id):
-        # origin = self.origins[self.origins.id == from_id]
-        # destination = self.destinations[self.destinations.id == to_id]
         origin = self.origins.filter(polars.col('id')==from_id)
         destination = self.destinations.filter(polars.col('id') == to_id)
 
         request = copy.copy(self.request)
-        # request._regional_task.fromLat = origin.geometry.item().y
-        # request._regional_task.fromLon = origin.geometry.item().x
-        # request._regional_task.toLat = destination.geometry.item().y
-        # request._regional_task.toLon = destination.geometry.item().x
 
         request._regional_task.fromLat = origin.select(polars_st.geom().st.y()).item()
         request._regional_task.fromLon = origin.select(polars_st.geom().st.x()).item()
@@ -254,6 +218,5 @@ class DetailedItineraries(BaseTravelTimeMatrix):
         ]
         # fmt: on
 
-        # return pandas.DataFrame(trips, columns=self.COLUMNS)
         return polars.DataFrame(trips, schema=self.COLUMNS, orient='row')
 

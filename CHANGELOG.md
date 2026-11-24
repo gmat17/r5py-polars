@@ -1,3 +1,11 @@
+- 0.1.0 (2026-11-24):
+    - Rewrite codes from pandas/geopandas to polars/polars_st
+    - Package rename to `r5py_st`
+    - results moved under `.data`
+    - ids keep input type
+    - based on r5py 1.1.7 with R5 7.6
+
+## Changes in r5py:
 - **1.1.7** (2026-06-29):
     - Show matrix data when `print()`ing
     - Address deprecation of datetime64(NaT) in Numpy 2.5
